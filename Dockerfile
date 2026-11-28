@@ -23,7 +23,7 @@ RUN apk add --no-cache \
       font-liberation font-noto font-noto-cjk font-noto-emoji
 
 ENV NODE_ENV=production \
-    PORT=8080 \
+    PORT=80 \
     DATA_DIR=/data \
     CHROME_PATH=/usr/bin/chromium \
     LIVEFOLIO_CHROME_NO_SANDBOX=1 \
@@ -41,10 +41,10 @@ COPY --from=build /app/dist ./dist
 
 USER node
 
-EXPOSE 8080
+EXPOSE 80
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD wget --quiet --tries=1 --spider http://127.0.0.1:8080/health || exit 1
+  CMD wget --quiet --tries=1 --spider "http://127.0.0.1:${PORT}/health" || exit 1
 
 CMD ["node", "server/index.js"]

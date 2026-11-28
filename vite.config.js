@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
@@ -32,23 +33,41 @@ function resolveVersion() {
   return `${commitDate}-${commit}`;
 }
 
-// Serves the same /api routes as server/index.js during `npm run dev` and `npm run preview`.
-function livefolioApi() {
+// Serves the same /api routes as server/index.js during `npm run dev` and `npm run preview`,
+// and writes dist/version.json so the production server can report the deployed build.
+function livefolioApi(buildInfo) {
   let handleApi;
-  const mount = (server) => {
+  // `vite preview` serves an earlier build, so report that build's version, not this config's.
+  const builtVersion = async () => {
+    try {
+      return JSON.parse(await readFile(path.resolve("dist", "version.json"), "utf8"));
+    } catch {
+      return buildInfo;
+    }
+  };
+  const mount = (getVersion) => (server) => {
     server.middlewares.use((req, res, next) => {
       if (!req.url?.startsWith("/api/")) return next();
-      handleApi ??= createApi({ dataDir: path.resolve(process.env.DATA_DIR || ".data") });
+      handleApi ??= createApi({ dataDir: path.resolve(process.env.DATA_DIR || ".data"), getVersion });
       handleApi(req, res);
     });
   };
-  return { name: "livefolio-api", configureServer: mount, configurePreviewServer: mount };
+  return {
+    name: "livefolio-api",
+    configureServer: mount(async () => buildInfo),
+    configurePreviewServer: mount(builtVersion),
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "version.json", source: `${JSON.stringify(buildInfo)}\n` });
+    },
+  };
 }
 
+const buildInfo = { version: resolveVersion(), buildTime: new Date().toISOString() };
+
 export default defineConfig({
-  plugins: [react(), livefolioApi()],
+  plugins: [react(), livefolioApi(buildInfo)],
   define: {
-    __APP_VERSION__: JSON.stringify(resolveVersion()),
-    __APP_BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+    __APP_VERSION__: JSON.stringify(buildInfo.version),
+    __APP_BUILD_TIME__: JSON.stringify(buildInfo.buildTime),
   },
 });

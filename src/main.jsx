@@ -1,20 +1,31 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  Activity,
+  AlignLeft,
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  BriefcaseBusiness,
   Check,
   CircleAlert,
+  Compass,
   Copy,
   ExternalLink,
   Eye,
   EyeOff,
+  FolderPen,
   Globe2,
+  Heading,
+  Image as ImageIcon,
   ImagePlus,
   LayoutGrid,
+  Link2,
   LoaderCircle,
+  LockKeyhole,
   LogOut,
+  Mail,
+  MapPin,
   Menu,
   Moon,
   MoreHorizontal,
@@ -22,14 +33,121 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCw,
   ShieldAlert,
+  Sparkle,
   Sparkles,
   Sun,
+  TextQuote,
   Trash2,
   UserRound,
   X,
 } from "lucide-react";
 import "./styles.css";
+
+const APP_VERSION = __APP_VERSION__;
+const APP_BUILD_TIME = __APP_BUILD_TIME__;
+
+// Wraps a single input, select, or textarea with a leading icon.
+function IconField({ icon: Icon, multiline = false, className = "", children }) {
+  return (
+    <span className={`icon-field ${multiline ? "multiline" : ""} ${className}`}>
+      <Icon className="icon-field-icon" size={15} aria-hidden="true" />
+      {children}
+    </span>
+  );
+}
+
+const APPEARANCE_KEY = "livefolio-appearance";
+
+const readAppearance = () => {
+  try {
+    const saved = localStorage.getItem(APPEARANCE_KEY);
+    if (saved === "dark" || saved === "light") return saved;
+  } catch {
+    // Storage can be unavailable (private mode); fall back to the system setting.
+  }
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+};
+
+// Light or dark appearance for the landing page and login. The studio keeps its own
+// per-account setting, which is mirrored here so both stay in step.
+function useAppearance() {
+  const [appearance, setAppearanceState] = useState(readAppearance);
+  const setAppearance = useCallback((next) => {
+    setAppearanceState(next);
+    try {
+      localStorage.setItem(APPEARANCE_KEY, next);
+    } catch {
+      // Ignore; the choice still applies for this visit.
+    }
+  }, []);
+  return [appearance, setAppearance];
+}
+
+function useDocumentAppearance(dark) {
+  useEffect(() => {
+    document.documentElement.dataset.appearance = dark ? "dark" : "light";
+  }, [dark]);
+}
+
+// Notices when the server has been updated to a newer build. Pages without unsaved
+// work reload straight away; the studio and an open login form offer a one-click reload.
+const RELOAD_KEY = "livefolio-reloaded-for";
+
+function useVersionWatcher(autoReload) {
+  const [updateReady, setUpdateReady] = useState(false);
+  const autoReloadRef = useRef(autoReload);
+  autoReloadRef.current = autoReload;
+
+  useEffect(() => {
+    let stopped = false;
+    const check = async () => {
+      if (stopped || document.visibilityState !== "visible") return;
+      try {
+        const response = await fetch("/api/version", { cache: "no-store", credentials: "same-origin" });
+        if (!response.ok) return;
+        const { version } = await response.json();
+        if (!version || version === APP_VERSION || stopped) return;
+        // Reload at most once per new version, so a server that keeps reporting a
+        // different build can't trap the page in a reload loop.
+        let alreadyTried = false;
+        try {
+          alreadyTried = sessionStorage.getItem(RELOAD_KEY) === version;
+          sessionStorage.setItem(RELOAD_KEY, version);
+        } catch {
+          alreadyTried = true;
+        }
+        if (autoReloadRef.current && !alreadyTried) window.location.reload();
+        else setUpdateReady(true);
+      } catch {
+        // Offline or restarting; try again on the next check.
+      }
+    };
+    check();
+    const timer = window.setInterval(check, 60 * 1000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, []);
+
+  return updateReady;
+}
+
+function UpdateBanner() {
+  return (
+    <div className="update-banner" role="status">
+      <RotateCw size={15} />
+      <span>A new version of Livefolio is available.</span>
+      <button type="button" onClick={() => window.location.reload()}>Reload now</button>
+    </div>
+  );
+}
 
 const normalizeUrl = (value) => {
   const trimmed = value.trim();
@@ -353,7 +471,23 @@ function App() {
   const [slug, setSlug] = useState(getSlugFromPath);
   const [authMode, setAuthMode] = useState("signup");
   const [authOpen, setAuthOpen] = useState(false);
+  const [appearance, setAppearance] = useAppearance();
   const refreshingSnapshots = useSnapshotRefresh(authenticated, screen, account.mergeImages);
+  // Pages without unsaved input reload onto a new build by themselves.
+  const updateReady = useVersionWatcher(screen !== "dashboard" && !authOpen);
+  // Once signed in, the account's setting drives every screen; before that, the browser's.
+  const dark = authenticated ? Boolean(data?.studioDark) : appearance === "dark";
+  useDocumentAppearance(screen === "portfolio" ? false : dark);
+
+  // Mirror the account's setting locally so the landing page matches after logging out.
+  useEffect(() => {
+    if (authenticated && data) setAppearance(data.studioDark ? "dark" : "light");
+  }, [authenticated, data?.studioDark]);
+
+  const toggleAppearance = () => {
+    setAppearance(dark ? "light" : "dark");
+    if (authenticated) account.setData({ ...data, studioDark: !dark });
+  };
 
   const openAuth = (mode) => {
     setAuthMode(mode);
@@ -362,7 +496,7 @@ function App() {
 
   const completeAuth = async (mode, form) => {
     const result = mode === "signup"
-      ? await api("/api/auth/signup", { method: "POST", body: { name: form.name, email: form.email, password: form.password } })
+      ? await api("/api/auth/signup", { method: "POST", body: { name: form.name, email: form.email, password: form.password, studioDark: appearance === "dark" } })
       : await api("/api/auth/login", { method: "POST", body: { email: form.email, password: form.password } });
     account.signIn(result);
     setAuthOpen(false);
@@ -403,35 +537,44 @@ function App() {
 
   if (screen === "portfolio") {
     return (
-      <PortfolioPage
-        slug={slug}
-        ownData={authenticated ? data : null}
-        onBack={() => navigate(authenticated ? "dashboard" : "landing")}
-      />
+      <>
+        {updateReady && <UpdateBanner />}
+        <PortfolioPage
+          slug={slug}
+          ownData={authenticated ? data : null}
+          onBack={() => navigate(authenticated ? "dashboard" : "landing")}
+        />
+      </>
     );
   }
 
   if (screen === "dashboard") {
     if (!authenticated) return <main className="app-loading" aria-busy="true">Loading your studio…</main>;
     return (
-      <Dashboard
-        data={data}
-        setData={account.setData}
-        saveError={account.saveError}
-        refreshingSnapshots={refreshingSnapshots}
-        onDismissError={account.clearSaveError}
-        onPreview={() => navigate("portfolio")}
-        onLogout={async () => {
-          await account.signOut();
-          navigate("landing");
-        }}
-      />
+      <>
+        {updateReady && <UpdateBanner />}
+        <Dashboard
+          data={data}
+          setData={account.setData}
+          saveError={account.saveError}
+          refreshingSnapshots={refreshingSnapshots}
+          onDismissError={account.clearSaveError}
+          onPreview={() => navigate("portfolio")}
+          onLogout={async () => {
+            await account.signOut();
+            navigate("landing");
+          }}
+        />
+      </>
     );
   }
 
   return (
     <>
+      {updateReady && <UpdateBanner />}
       <Landing
+        dark={dark}
+        onToggleAppearance={toggleAppearance}
         onAuth={openAuth}
         onExplore={() => navigate("portfolio", demoPortfolio.slug)}
         authenticated={authenticated}
@@ -439,6 +582,8 @@ function App() {
       />
       {authOpen && (
         <AuthModal
+          dark={dark}
+          onToggleAppearance={toggleAppearance}
           mode={authMode}
           setMode={setAuthMode}
           onClose={() => setAuthOpen(false)}
@@ -446,6 +591,15 @@ function App() {
         />
       )}
     </>
+  );
+}
+
+function AppearanceToggle({ dark, onToggle, className = "" }) {
+  const label = dark ? "Switch to light mode" : "Switch to dark mode";
+  return (
+    <button type="button" className={`appearance-toggle ${className}`} onClick={onToggle} aria-label={label} title={label} data-tour="appearance">
+      {dark ? <Sun size={16} /> : <Moon size={16} />}
+    </button>
   );
 }
 
@@ -458,9 +612,6 @@ function Logo({ light = false }) {
   );
 }
 
-const APP_VERSION = __APP_VERSION__;
-const APP_BUILD_TIME = __APP_BUILD_TIME__;
-
 function AppVersion({ className = "" }) {
   return (
     <span className={`app-version ${className}`} title={`Built ${new Date(APP_BUILD_TIME).toLocaleString()}`}>
@@ -469,13 +620,16 @@ function AppVersion({ className = "" }) {
   );
 }
 
-function Landing({ onAuth, onExplore, authenticated, onDashboard }) {
+const MARQUEE_PHRASES = ["ADD A LINK", "WE CAPTURE IT", "YOU MAKE IT YOURS", "SHARE IT EVERYWHERE", "ADD A LINK", "WE CAPTURE IT"];
+
+function Landing({ dark, onToggleAppearance, onAuth, onExplore, authenticated, onDashboard }) {
   return (
-    <main className="landing">
+    <main className={`landing ${dark ? "theme-dark" : ""}`}>
       <nav className="landing-nav">
         <Logo />
         <div className="nav-actions">
           <button className="text-button" onClick={onExplore}>Explore a portfolio</button>
+          <AppearanceToggle dark={dark} onToggle={onToggleAppearance} />
           {authenticated ? (
             <button className="dark-button small" onClick={onDashboard}>Open studio <ArrowRight size={16} /></button>
           ) : (
@@ -534,9 +688,12 @@ function Landing({ onAuth, onExplore, authenticated, onDashboard }) {
 
       <section className="marquee">
         <div>
-          <span>ADD A LINK</span><b>✦</b><span>WE CAPTURE IT</span><b>✦</b>
-          <span>YOU MAKE IT YOURS</span><b>✦</b><span>SHARE IT EVERYWHERE</span><b>✦</b>
-          <span>ADD A LINK</span><b>✦</b><span>WE CAPTURE IT</span><b>✦</b>
+          {MARQUEE_PHRASES.map((phrase, index) => (
+            <React.Fragment key={index}>
+              <span>{phrase}</span>
+              <Sparkle className="marquee-mark" size={13} aria-hidden="true" />
+            </React.Fragment>
+          ))}
         </div>
       </section>
 
@@ -568,7 +725,7 @@ function Landing({ onAuth, onExplore, authenticated, onDashboard }) {
   );
 }
 
-function AuthModal({ mode, setMode, onClose, onComplete }) {
+function AuthModal({ dark, onToggleAppearance, mode, setMode, onClose, onComplete }) {
   const [showPassword, setShowPassword] = useState(false);
   const [form, setForm] = useState({ name: "", email: "", password: "" });
   const [pending, setPending] = useState(false);
@@ -590,9 +747,12 @@ function AuthModal({ mode, setMode, onClose, onComplete }) {
   };
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="auth-modal">
-        <button className="close-button" onClick={onClose}><X /></button>
+    <div className={`modal-backdrop ${dark ? "theme-dark" : ""}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="auth-modal" role="dialog" aria-modal="true" aria-label={mode === "signup" ? "Create your account" : "Log in"}>
+        <div className="auth-modal-tools">
+          <AppearanceToggle dark={dark} onToggle={onToggleAppearance} />
+          <button className="close-button" onClick={onClose} aria-label="Close"><X /></button>
+        </div>
         <Logo />
         <div className="auth-heading">
           <span>{mode === "signup" ? "WELCOME, CREATIVE HUMAN" : "GOOD TO SEE YOU AGAIN"}</span>
@@ -600,14 +760,15 @@ function AuthModal({ mode, setMode, onClose, onComplete }) {
         </div>
         <form onSubmit={submit}>
           {mode === "signup" && (
-            <label>Your name<input required maxLength={80} autoComplete="name" placeholder="Maya Chen" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+            <label>Your name<IconField icon={UserRound}><input required maxLength={80} autoComplete="name" placeholder="Maya Chen" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></IconField></label>
           )}
-          <label>Email address<input required type="email" maxLength={254} autoComplete="email" placeholder="you@example.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
-          <label>Password<div className="password-field"><input required minLength={mode === "signup" ? 8 : undefined} maxLength={200} autoComplete={mode === "signup" ? "new-password" : "current-password"} type={showPassword ? "text" : "password"} placeholder={mode === "signup" ? "At least 8 characters" : "Your password"} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /><button type="button" aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff /> : <Eye />}</button></div></label>
+          <label>Email address<IconField icon={Mail}><input required type="email" maxLength={254} autoComplete="email" placeholder="you@example.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></IconField></label>
+          <label>Password<IconField icon={LockKeyhole} className="password-field"><input required minLength={mode === "signup" ? 8 : undefined} maxLength={200} autoComplete={mode === "signup" ? "new-password" : "current-password"} type={showPassword ? "text" : "password"} placeholder={mode === "signup" ? "At least 8 characters" : "Your password"} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /><button type="button" aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff /> : <Eye />}</button></IconField></label>
           {error && <p className="auth-error" role="alert">{error}</p>}
           <button className="accent-button full" type="submit" disabled={pending}>{pending ? (mode === "signup" ? "Creating your account…" : "Logging in…") : mode === "signup" ? "Create my Livefolio" : "Log in"} {!pending && <ArrowRight size={18} />}</button>
         </form>
         <p className="auth-switch">{mode === "signup" ? "Already have a folio?" : "New around here?"} <button type="button" onClick={switchMode}>{mode === "signup" ? "Log in" : "Create an account"}</button></p>
+        <div className="auth-footer"><AppVersion /></div>
       </div>
     </div>
   );
@@ -618,7 +779,20 @@ function Dashboard({ data, setData, saveError, refreshingSnapshots = [], onDismi
   const [editingId, setEditingId] = useState(null);
   const [copied, setCopied] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
+  // New accounts see the tour once; anyone can replay it from the sidebar.
+  const [touring, setTouring] = useState(data.tourCompleted === false);
   const activeCount = data.projects.filter((project) => project.status === "active").length;
+
+  const startTour = () => {
+    setTab("projects");
+    setEditingId(null);
+    setMobileNav(false);
+    setTouring(true);
+  };
+  const endTour = () => {
+    setTouring(false);
+    if (data.tourCompleted === false) setData({ ...data, tourCompleted: true });
+  };
 
   const saveProject = (project) => {
     if (editingId === "new") {
@@ -642,10 +816,11 @@ function Dashboard({ data, setData, saveError, refreshingSnapshots = [], onDismi
         <div className="sidebar-top"><Logo /><button className="mobile-close" onClick={() => setMobileNav(false)}><X /></button></div>
         <nav>
           <button className={tab === "projects" ? "active" : ""} onClick={() => { setTab("projects"); setMobileNav(false); }}><LayoutGrid /> Projects</button>
-          <button className={tab === "profile" ? "active" : ""} onClick={() => { setTab("profile"); setMobileNav(false); }}><UserRound /> Profile</button>
+          <button data-tour="nav-profile" className={tab === "profile" ? "active" : ""} onClick={() => { setTab("profile"); setMobileNav(false); }}><UserRound /> Profile</button>
         </nav>
         <div className="sidebar-footer">
-          <button onClick={onPreview}><Globe2 /> View live folio <ArrowUpRight size={16} /></button>
+          <button data-tour="tour-button" onClick={startTour}><Compass /> Product tour</button>
+          <button data-tour="view-live" onClick={onPreview}><Globe2 /> View live folio <ArrowUpRight size={16} /></button>
           <div className="user-chip">
             <span>{getInitials(data.name)}</span>
             <div><b>{data.name}</b><small>Free plan</small></div>
@@ -658,8 +833,9 @@ function Dashboard({ data, setData, saveError, refreshingSnapshots = [], onDismi
       <section className="dashboard-main">
         <header>
           <button className="menu-button" onClick={() => setMobileNav(true)}><Menu /></button>
-          <div className="share-link"><Globe2 size={16} /><span>livefol.io/p/{data.slug}</span><span className={`status ${data.published ? "active" : "inactive"}`}>{data.published ? "Published" : "Draft"}</span><button onClick={copyLink}>{copied ? <Check size={15} /> : <Copy size={15} />}{copied ? "Copied" : "Copy"}</button></div>
-          <button className="preview-button icon-only" onClick={() => setData({ ...data, studioDark: !data.studioDark })} aria-label={data.studioDark ? "Switch to light studio" : "Switch to dark studio"} title={data.studioDark ? "Light studio" : "Dark studio"}>{data.studioDark ? <Sun size={16} /> : <Moon size={16} />}</button>
+          <div className="share-link" data-tour="share-link"><Globe2 size={16} /><span>livefol.io/p/{data.slug}</span><span className={`status ${data.published ? "active" : "inactive"}`}>{data.published ? "Published" : "Draft"}</span><button onClick={copyLink}>{copied ? <Check size={15} /> : <Copy size={15} />}{copied ? "Copied" : "Copy"}</button></div>
+          <button data-tour="tour-button" className="preview-button icon-only" onClick={startTour} aria-label="Take the product tour" title="Product tour"><Compass size={16} /></button>
+          <button data-tour="appearance" className="preview-button icon-only" onClick={() => setData({ ...data, studioDark: !data.studioDark })} aria-label={data.studioDark ? "Switch to light mode" : "Switch to dark mode"} title={data.studioDark ? "Light mode" : "Dark mode"}>{data.studioDark ? <Sun size={16} /> : <Moon size={16} />}</button>
           <button className="preview-button" onClick={onPreview}><Eye size={17} /> Preview</button>
         </header>
 
@@ -674,7 +850,7 @@ function Dashboard({ data, setData, saveError, refreshingSnapshots = [], onDismi
             <>
               <div className="dashboard-title">
                 <div><span>YOUR WORK</span><h1>Projects <em>{data.projects.length}</em></h1><p>{activeCount} live projects on your public folio.</p></div>
-                <button className="accent-button" onClick={() => setEditingId("new")} disabled={editingId === "new"}><Plus size={17} /> Add project</button>
+                <button data-tour="add-project" className="accent-button" onClick={() => setEditingId("new")} disabled={editingId === "new"}><Plus size={17} /> Add project</button>
               </div>
               <PublicPageCard data={data} setData={setData} onPreview={onPreview} />
               <div className="project-list">
@@ -698,7 +874,107 @@ function Dashboard({ data, setData, saveError, refreshingSnapshots = [], onDismi
           {tab === "profile" && <ProfileEditor data={data} setData={setData} />}
         </div>
       </section>
+      {touring && <OnboardingTour onClose={endTour} />}
     </main>
+  );
+}
+
+const TOUR_STEPS = [
+  { target: null, icon: Compass, title: "Welcome to your studio", body: "This quick tour shows where everything lives. It takes under a minute, and you can replay it anytime." },
+  { target: "add-project", icon: Plus, title: "Add your projects", body: "Paste a project link and Livefolio captures a live snapshot of the site for you. You can also upload your own image." },
+  { target: "public-page", icon: Globe2, title: "Your public page", body: "Set the page title and public URL, pick one of eight themes, and flip the switch to publish when you're ready." },
+  { target: "share-link", icon: Link2, title: "Share your link", body: "Your public address and its status live here. Copy it with one click once the page is published." },
+  { target: "nav-profile", icon: UserRound, title: "Tell your story", body: "Add your role, a short introduction, your location, and a contact email in Profile." },
+  { target: "appearance", icon: Moon, title: "Light or dark", body: "Switch the studio between light and dark mode whenever you like." },
+  { target: "view-live", icon: Eye, title: "See it live", body: "Open your public page exactly as visitors will see it." },
+  { target: "tour-button", icon: Compass, title: "Revisit this tour", body: "Use Product tour in the sidebar or the compass button at the top whenever you need a refresher." },
+];
+
+const visibleRect = (target, scroll = false) => {
+  if (!target) return null;
+  const element = [...document.querySelectorAll(`[data-tour="${target}"]`)].find((node) => {
+    const rect = node.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < window.innerWidth;
+  });
+  if (!element) return null;
+  if (scroll) element.scrollIntoView({ block: "nearest" });
+  return element.getBoundingClientRect();
+};
+
+function OnboardingTour({ onClose }) {
+  const [index, setIndex] = useState(0);
+  const [rect, setRect] = useState(null);
+  const cardRef = useRef(null);
+  const step = TOUR_STEPS[index];
+  const last = index === TOUR_STEPS.length - 1;
+  const StepIcon = step.icon;
+
+  useLayoutEffect(() => {
+    const measure = () => setRect(visibleRect(step.target));
+    setRect(visibleRect(step.target, true));
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [step.target]);
+
+  useEffect(() => {
+    cardRef.current?.querySelector("[data-tour-primary]")?.focus({ preventScroll: true });
+  }, [index]);
+
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === "Escape") onClose();
+      else if (event.key === "ArrowRight" && !last) setIndex((value) => value + 1);
+      else if (event.key === "ArrowLeft" && index > 0) setIndex((value) => value - 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [index, last, onClose]);
+
+  const pad = 6;
+  const cardWidth = Math.min(340, window.innerWidth - 24);
+  let cardStyle = { width: cardWidth, left: (window.innerWidth - cardWidth) / 2, top: Math.max(24, window.innerHeight / 2 - 130) };
+  if (rect) {
+    const below = rect.bottom + pad + 12;
+    const placeBelow = below + 200 < window.innerHeight || rect.top < 220;
+    const left = Math.min(Math.max(12, rect.left + rect.width / 2 - cardWidth / 2), window.innerWidth - cardWidth - 12);
+    cardStyle = placeBelow
+      ? { width: cardWidth, left, top: Math.min(below, window.innerHeight - 220) }
+      : { width: cardWidth, left, bottom: window.innerHeight - rect.top + pad + 12 };
+  }
+
+  return (
+    <div className="tour-layer" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+      {rect ? (
+        <div key="spotlight" className="tour-spotlight" style={{ left: rect.left - pad, top: rect.top - pad, width: rect.width + pad * 2, height: rect.height + pad * 2 }} />
+      ) : (
+        <div key="dim" className="tour-dim" />
+      )}
+      <div ref={cardRef} className="tour-card" style={cardStyle}>
+        <div className="tour-card-head">
+          <span className="tour-icon"><StepIcon size={16} /></span>
+          <span className="tour-progress">Step {index + 1} of {TOUR_STEPS.length}</span>
+          <button type="button" className="tour-close" onClick={onClose} aria-label="Close tour"><X size={15} /></button>
+        </div>
+        <h2 id="tour-title">{step.title}</h2>
+        <p>{step.body}</p>
+        <div className="tour-dots" aria-hidden="true">
+          {TOUR_STEPS.map((item, dot) => <i key={item.title} className={dot === index ? "on" : ""} />)}
+        </div>
+        <div className="tour-actions">
+          <button type="button" className="text-button" onClick={onClose}>{last ? "Close" : "Skip tour"}</button>
+          <div>
+            {index > 0 && <button type="button" className="tour-back" onClick={() => setIndex(index - 1)}><ArrowLeft size={14} /> Back</button>}
+            <button type="button" data-tour-primary className="accent-button" onClick={() => (last ? onClose() : setIndex(index + 1))}>
+              {last ? <>Finish <Check size={15} /></> : <>Next <ArrowRight size={15} /></>}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -890,11 +1166,11 @@ function ProjectEditor({ project, onClose, onSave }) {
             {(problem || imageError) && <p className="image-note" role="alert">{imageError || shot.message}</p>}
           </div>
           <div className="editor-fields">
-            <label className="span-2">Project URL<div className="url-input"><Globe2 size={15} /><input required maxLength={2048} pattern="https?://.*|[^\s]+\.[^\s]+.*" title="Enter a valid web address, such as example.com" placeholder="yourproject.com" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} /></div></label>
-            <label>Status<select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="active">Active</option><option value="inactive">Inactive</option><option value="deprecated">Deprecated</option></select></label>
-            <label>Project name<input required maxLength={80} placeholder="A wonderful thing" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
-            <label className="span-2">Or use an image URL <span className="optional">(optional)</span><input maxLength={2048} pattern="https?://.*" title="Enter a complete image URL beginning with http:// or https://" placeholder="https://..." value={form.imageSource === "url" ? form.image : ""} onChange={(e) => setImageUrl(e.target.value)} /></label>
-            <label className="span-3">Short description <span className="optional">(optional) {form.description.length}/180</span><textarea maxLength={180} placeholder="What did you make, and why does it matter?" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+            <label className="span-2">Project URL<IconField icon={Globe2}><input required maxLength={2048} pattern="https?://.*|[^\s]+\.[^\s]+.*" title="Enter a valid web address, such as example.com" placeholder="yourproject.com" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} /></IconField></label>
+            <label>Status<IconField icon={Activity}><select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="active">Active</option><option value="inactive">Inactive</option><option value="deprecated">Deprecated</option></select></IconField></label>
+            <label>Project name<IconField icon={FolderPen}><input required maxLength={80} placeholder="A wonderful thing" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></IconField></label>
+            <label className="span-2">Or use an image URL <span className="optional">(optional)</span><IconField icon={ImageIcon}><input maxLength={2048} pattern="https?://.*" title="Enter a complete image URL beginning with http:// or https://" placeholder="https://..." value={form.imageSource === "url" ? form.image : ""} onChange={(e) => setImageUrl(e.target.value)} /></IconField></label>
+            <label className="span-3">Short description <span className="optional">(optional) {form.description.length}/180</span><IconField icon={AlignLeft} multiline><textarea maxLength={180} placeholder="What did you make, and why does it matter?" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></IconField></label>
           </div>
         </div>
         <div className="editor-actions"><button type="button" className="text-button" onClick={onClose}>Cancel</button><button type="submit" className="accent-button" disabled={busy}>{busy ? (uploading ? "Uploading…" : "Capturing…") : project ? "Save changes" : "Add project"} {!busy && <ArrowRight size={15} />}</button></div>
@@ -925,9 +1201,9 @@ function ProfileEditor({ data, setData }) {
       <div className="dashboard-title"><div><span>MAKE IT PERSONAL</span><h1>Your profile</h1><p>The introduction people see before they explore your work.</p></div></div>
       <form className="form-card" onSubmit={submit}>
         <div className="avatar-large">{getInitials(form.name) || "?"}</div>
-        <div className="field-row"><label>Your name<input required maxLength={80} value={form.name} onChange={(e) => update("name", e.target.value)} /></label><label>What you do<input required maxLength={100} value={form.role} onChange={(e) => update("role", e.target.value)} /></label></div>
-        <label>Introduction<textarea required maxLength={280} value={form.intro} onChange={(e) => update("intro", e.target.value)} /></label>
-        <div className="field-row"><label>Location<input required maxLength={100} value={form.location} onChange={(e) => update("location", e.target.value)} /></label><label>Contact email<input required type="email" maxLength={254} value={form.email} onChange={(e) => update("email", e.target.value)} /></label></div>
+        <div className="field-row"><label>Your name<IconField icon={UserRound}><input required maxLength={80} value={form.name} onChange={(e) => update("name", e.target.value)} /></IconField></label><label>What you do<IconField icon={BriefcaseBusiness}><input required maxLength={100} value={form.role} onChange={(e) => update("role", e.target.value)} /></IconField></label></div>
+        <label>Introduction<IconField icon={TextQuote} multiline><textarea required maxLength={280} value={form.intro} onChange={(e) => update("intro", e.target.value)} /></IconField></label>
+        <div className="field-row"><label>Location<IconField icon={MapPin}><input required maxLength={100} value={form.location} onChange={(e) => update("location", e.target.value)} /></IconField></label><label>Contact email<IconField icon={Mail}><input required type="email" maxLength={254} value={form.email} onChange={(e) => update("email", e.target.value)} /></IconField></label></div>
         <button className="accent-button" type="submit">{saved ? <Check size={18} /> : null}{saved ? "Saved" : "Save profile"}</button>
       </form>
     </div>
@@ -952,7 +1228,7 @@ function PublicPageCard({ data, setData, onPreview }) {
   };
 
   return (
-    <section className="form-card public-page-card">
+    <section className="form-card public-page-card" data-tour="public-page">
       <div className="page-theme-head">
         <div><Globe2 size={18} /><span><b>Your public page</b><small>{data.published ? "Published — anyone with the link can see it." : "Draft — only you can preview it."}</small></span></div>
         <div className="public-page-actions">
@@ -962,8 +1238,8 @@ function PublicPageCard({ data, setData, onPreview }) {
         </div>
       </div>
       <form className="public-page-form" onSubmit={submit}>
-        <label>Page title<input maxLength={80} placeholder={defaultPageTitle(data)} value={form.pageTitle} onChange={(e) => setForm({ ...form, pageTitle: e.target.value })} /></label>
-        <label>Public URL<div className="slug-field"><span>livefol.io/p/</span><input required minLength={3} maxLength={60} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" title="Use at least 3 letters, numbers, or single hyphens" value={form.slug} onChange={(e) => setForm({ ...form, slug: slugify(e.target.value) })} /></div></label>
+        <label>Page title<IconField icon={Heading}><input maxLength={80} placeholder={defaultPageTitle(data)} value={form.pageTitle} onChange={(e) => setForm({ ...form, pageTitle: e.target.value })} /></IconField></label>
+        <label>Public URL<div className="slug-field"><Link2 className="icon-field-icon" size={15} aria-hidden="true" /><span>livefol.io/p/</span><input required minLength={3} maxLength={60} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" title="Use at least 3 letters, numbers, or single hyphens" value={form.slug} onChange={(e) => setForm({ ...form, slug: slugify(e.target.value) })} /></div></label>
         <button className="accent-button" type="submit" disabled={!dirty || status === "saving"}>{status === "saved" ? <><Check size={16} /> Saved</> : status === "saving" ? "Saving…" : "Save"}</button>
       </form>
       <div className="page-theme-subhead"><Palette size={14} /> Theme</div>

@@ -176,6 +176,8 @@ function sanitizeData(input, ownsImage) {
     pageTitle: text(input.pageTitle, 80, "Page title"),
     published: Boolean(input.published),
     studioDark: Boolean(input.studioDark),
+    // Only new accounts start with `false`; data saved before the tour existed counts as done.
+    tourCompleted: input.tourCompleted !== false,
     portfolioTheme: THEMES.has(input.portfolioTheme) ? input.portfolioTheme : "midnight",
     projects: input.projects.map((project, index) => sanitizeProject(project, index, ownsImage)),
   };
@@ -286,7 +288,7 @@ function assertSameOrigin(req, { allowImages = false } = {}) {
   }
 }
 
-export function createApi({ dataDir }) {
+export function createApi({ dataDir, getVersion = async () => ({ version: "dev", buildTime: "" }) }) {
   const store = createStore(dataDir);
   const loginLimiter = createRateLimiter(LOGIN_LIMIT);
   const signupLimiter = createRateLimiter(SIGNUP_LIMIT);
@@ -363,7 +365,8 @@ export function createApi({ dataDir }) {
         slug: uniqueSlug(db, name),
         pageTitle: "",
         published: false,
-        studioDark: false,
+        studioDark: Boolean(body.studioDark),
+        tourCompleted: false,
         portfolioTheme: "midnight",
         projects: [],
       },
@@ -643,6 +646,9 @@ export function createApi({ dataDir }) {
       const method = req.method;
 
       if (method !== "GET" && method !== "HEAD") assertSameOrigin(req, { allowImages: pathname === "/api/images" });
+
+      // Open tabs poll this to notice a server update and reload onto the new build.
+      if (pathname === "/api/version" && method === "GET") return send(res, 200, await getVersion());
 
       if (pathname === "/api/auth/session" && method === "GET") {
         const session = getSession(db, req);

@@ -1,0 +1,44 @@
+name: livefolio
+
+services:
+  livefolio:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        APP_VERSION: ${APP_VERSION:-}
+    image: livefolio:local
+    # Always build from local source; never try to pull an application image from a registry.
+    pull_policy: build
+    container_name: livefolio
+    restart: unless-stopped
+    # Reaps the browser's child processes.
+    init: true
+    environment:
+      PORT: "80"
+      LIVEFOLIO_SNAPSHOT_REFRESH_MINUTES: "${SNAPSHOT_REFRESH_MINUTES:-10}"
+    # Lets the non-root app user bind port 80 inside the container.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    # No host ports are published. Reach the app on port 80 from other containers on
+    # tunnel_net (for example a Cloudflare Tunnel or reverse proxy) at http://livefolio:80.
+    expose:
+      - "80"
+    networks:
+      - tunnel_net
+    volumes:
+      # Accounts, sessions, and portfolios live here and survive redeploys.
+      - livefolio-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:80/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+networks:
+  tunnel_net:
+    external: true
+
+volumes:
+  livefolio-data:

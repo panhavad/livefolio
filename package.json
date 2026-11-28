@@ -7,10 +7,13 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "test": "vite build && npm run test:run",
+    "test:run": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./tests/support/markdown-reporter.mjs --test-reporter-destination=stdout \"tests/*.test.js\"",
+    "test:security": "npm audit --omit=dev --audit-level=high && node --test tests/security.test.js"
   },
   "dependencies": {
-    "puppeteer-core": "^25.12.0"
+    "puppeteer-core": "^25.18.1"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",

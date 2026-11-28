@@ -6,6 +6,9 @@ dist
 *.log
 Dockerfile*
 compose*.yml
+docker-compose*.yml
 README.md
-deploy
 .data
+.data-*
+test-reports
+tests

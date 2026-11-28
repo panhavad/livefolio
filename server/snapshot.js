@@ -198,7 +198,7 @@ export function detectImageType(buffer) {
   return null;
 }
 
-function findBrowser() {
+export function findBrowser() {
   const fromEnv = process.env.CHROME_PATH || process.env.PUPPETEER_EXECUTABLE_PATH;
   if (fromEnv) return existsSync(fromEnv) ? fromEnv : null;
   const programFiles = [process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"], process.env.LOCALAPPDATA].filter(Boolean);
